@@ -271,7 +271,7 @@ async function convertAvroToJsonSchema(avroDefinition: AvroSchema , isTopLevel: 
   default: {
     const cachedRecord = recordCache[getFullyQualifiedName(avroDefinition)];
     if (cachedRecord) {
-      jsonSchema = cachedRecord;
+      jsonSchema = { ...cachedRecord };
     }
     break;
   }
@@ -297,23 +297,28 @@ async function processRecordSchema(avroDefinition: AvroSchema, recordCache: Reco
   for (const field of avroDefinition.fields) {
     // If the type is a sub schema it will have been stored in the cache.
     if (recordCache[field.type]) {
-      propsMap.set(field.name, recordCache[field.type]);
-
-      // check for cached fields that should be marked as required
-      const cachedProps = propsMap.get(field.name);
-      const cached = { name: field.name, ...cachedProps };
-      requiredAttributesMapping(cached, jsonSchema, cached.default !== undefined);
-    } else {
-      const def = await convertAvroToJsonSchema(field.type, false, recordCache);
+      // copy the cached schema so this field's own doc and default
+      // do not leak into the cached definition or other fields reusing it
+      const def = { ...recordCache[field.type] };
 
       requiredAttributesMapping(field, jsonSchema, field.default !== undefined);
       commonAttributesMapping(field, def, recordCache);
       additionalAttributesMapping(field.type, field, def);
 
       propsMap.set(field.name, def);
-      // If there is a name for the sub record cache it under the name.
+    } else {
+      const def = await convertAvroToJsonSchema(field.type, false, recordCache);
+
+      // cache the schema as defined, before this field's doc and default
+      // are applied to it, so fields reusing the type start from the definition
       const qualifiedFieldName = getFullyQualifiedName(field.type);
-      cacheAvroRecordDef(recordCache, qualifiedFieldName, def);
+      cacheAvroRecordDef(recordCache, qualifiedFieldName, { ...def });
+
+      requiredAttributesMapping(field, jsonSchema, field.default !== undefined);
+      commonAttributesMapping(field, def, recordCache);
+      additionalAttributesMapping(field.type, field, def);
+
+      propsMap.set(field.name, def);
     }
   }
   return propsMap;
